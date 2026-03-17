@@ -44,6 +44,22 @@ swift run swiftdatactl discover
 swift run swiftdatactl ping --service swiftdatactl-fixture --token <same-token>
 ```
 
+## Automated integration smoke script
+
+From repository root:
+
+```bash
+./scripts/integration-smoke.sh
+```
+
+Useful environment overrides:
+
+- `SWIFTDATACTL_TEST_TOKEN`
+- `SWIFTDATACTL_TEST_SERVICE`
+- `SWIFTDATACTL_SIMULATOR_NAME`
+- `SWIFTDATACTL_DISCOVERY_ATTEMPTS`
+- `SWIFTDATACTL_DISCOVERY_TIMEOUT`
+
 ## Regenerate project
 
 If you change project wiring, regenerate the `.xcodeproj`:
