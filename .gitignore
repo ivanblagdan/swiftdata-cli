@@ -1,0 +1,13 @@
+.DS_Store
+.build/
+.swiftpm/
+DerivedData/
+
+# Xcode user-specific
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcshareddata/swiftpm/Package.resolved
+
+# Simulator generated
+*.ipa
+*.dSYM
