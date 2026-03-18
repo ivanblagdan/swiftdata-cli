@@ -3,6 +3,8 @@
 .swiftpm/
 DerivedData/
 .derived-data/
+dist/
+.tmpinstall/
 
 # Xcode user-specific
 **/xcuserdata/

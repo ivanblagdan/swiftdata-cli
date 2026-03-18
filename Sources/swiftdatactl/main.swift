@@ -12,6 +12,18 @@ struct SwiftDataCtlCommand: AsyncParsableCommand {
     )
 }
 
+private enum CLIExitCode {
+    static let network: Int32 = 70
+    static let auth: Int32 = 71
+    static let protocolMismatch: Int32 = 72
+    static let databaseNotFound: Int32 = 73
+    static let sqlInvalid: Int32 = 74
+    static let sqlNotAllowed: Int32 = 75
+    static let invalidRequest: Int32 = 76
+    static let remoteInternal: Int32 = 77
+    static let localFailure: Int32 = 79
+}
+
 private func resolveTarget(
     service: String?,
     serviceType: String,
@@ -52,6 +64,87 @@ private func renderSQLValue(_ value: SQLValue) -> String {
     }
 }
 
+private func writeStandardError(_ message: String) {
+    let line = "error: \(message)\n"
+    FileHandle.standardError.write(Data(line.utf8))
+}
+
+private func exitWithError(_ message: String, code: Int32) throws -> Never {
+    writeStandardError(message)
+    throw ExitCode(code)
+}
+
+private func mapAndExit(_ error: Error) throws -> Never {
+    if let exitCode = error as? ExitCode {
+        throw exitCode
+    }
+
+    if let validationError = error as? ValidationError {
+        throw validationError
+    }
+
+    if let cleanExit = error as? CleanExit {
+        throw cleanExit
+    }
+
+    if let discoveryError = error as? SwiftDataCtlDiscoveryError {
+        switch discoveryError {
+        case .browserFailed(let nwError):
+            try exitWithError("service discovery failed: \(nwError)", code: CLIExitCode.network)
+        }
+    }
+
+    if let clientError = error as? SwiftDataCtlClientError {
+        switch clientError {
+        case .invalidTargetPort(let port):
+            try exitWithError("invalid target port: \(port)", code: CLIExitCode.localFailure)
+
+        case .connectionFailed(let nwError):
+            try exitWithError("connection failed: \(nwError)", code: CLIExitCode.network)
+
+        case .connectionCancelled:
+            try exitWithError("connection cancelled", code: CLIExitCode.network)
+
+        case .unexpectedResponse:
+            try exitWithError("protocol violation: unexpected server response", code: CLIExitCode.protocolMismatch)
+
+        case .remote(let remoteError):
+            switch remoteError.code {
+            case .authRequired, .authFailed:
+                try exitWithError("authentication failed: \(remoteError.message)", code: CLIExitCode.auth)
+
+            case .protocolMismatch:
+                try exitWithError("protocol mismatch: \(remoteError.message)", code: CLIExitCode.protocolMismatch)
+
+            case .databaseNotFound:
+                try exitWithError("database not found: \(remoteError.message)", code: CLIExitCode.databaseNotFound)
+
+            case .sqlInvalid:
+                try exitWithError("invalid sql: \(remoteError.message)", code: CLIExitCode.sqlInvalid)
+
+            case .sqlNotAllowed:
+                try exitWithError("sql not allowed: \(remoteError.message)", code: CLIExitCode.sqlNotAllowed)
+
+            case .invalidRequest:
+                try exitWithError("invalid request: \(remoteError.message)", code: CLIExitCode.invalidRequest)
+
+            case .internalError:
+                try exitWithError("remote internal error: \(remoteError.message)", code: CLIExitCode.remoteInternal)
+            }
+        }
+    }
+
+    try exitWithError(String(describing: error), code: CLIExitCode.localFailure)
+}
+
+private func runWithMappedErrors(_ operation: () async throws -> Void) async throws {
+    do {
+        try await operation()
+    } catch {
+        try mapAndExit(error)
+    }
+}
+
 struct Discover: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         abstract: "Discover SwiftDataCtl hosts over Bonjour"
@@ -67,19 +160,21 @@ struct Discover: AsyncParsableCommand {
     var timeout: Double = 3
 
     mutating func run() async throws {
-        let services = try await SwiftDataCtlDiscovery.discover(
-            serviceType: serviceType,
-            domain: domain,
-            timeoutSeconds: timeout
-        )
+        try await runWithMappedErrors {
+            let services = try await SwiftDataCtlDiscovery.discover(
+                serviceType: serviceType,
+                domain: domain,
+                timeoutSeconds: timeout
+            )
 
-        if services.isEmpty {
-            print("No hosts found")
-            return
-        }
+            if services.isEmpty {
+                print("No hosts found")
+                return
+            }
 
-        for service in services {
-            print("\(service.name)  \(service.type).\(service.domain)")
+            for service in services {
+                print("\(service.name)  \(service.type).\(service.domain)")
+            }
         }
     }
 }
@@ -108,21 +203,23 @@ struct Ping: AsyncParsableCommand {
     var port: UInt16?
 
     mutating func run() async throws {
-        let target = try resolveTarget(
-            service: service,
-            serviceType: serviceType,
-            domain: domain,
-            host: host,
-            port: port
-        )
+        try await runWithMappedErrors {
+            let target = try resolveTarget(
+                service: service,
+                serviceType: serviceType,
+                domain: domain,
+                host: host,
+                port: port
+            )
 
-        let client = SwiftDataCtlClient(target: target, token: token)
+            let client = SwiftDataCtlClient(target: target, token: token)
 
-        let start = Date()
-        let response = try await client.ping()
-        let latency = Date().timeIntervalSince(start) * 1000
+            let start = Date()
+            let response = try await client.ping()
+            let latency = Date().timeIntervalSince(start) * 1000
 
-        print("pong \(response.serverName) time=\(Int(latency))ms serverTime=\(response.serverTimeMillis)")
+            print("pong \(response.serverName) time=\(Int(latency))ms serverTime=\(response.serverTimeMillis)")
+        }
     }
 }
 
@@ -150,25 +247,27 @@ struct Databases: AsyncParsableCommand {
     var port: UInt16?
 
     mutating func run() async throws {
-        let target = try resolveTarget(
-            service: service,
-            serviceType: serviceType,
-            domain: domain,
-            host: host,
-            port: port
-        )
+        try await runWithMappedErrors {
+            let target = try resolveTarget(
+                service: service,
+                serviceType: serviceType,
+                domain: domain,
+                host: host,
+                port: port
+            )
 
-        let client = SwiftDataCtlClient(target: target, token: token)
-        let databases = try await client.listDatabases()
+            let client = SwiftDataCtlClient(target: target, token: token)
+            let databases = try await client.listDatabases()
 
-        if databases.isEmpty {
-            print("No databases registered")
-            return
-        }
+            if databases.isEmpty {
+                print("No databases registered")
+                return
+            }
 
-        for database in databases {
-            let path = database.sqliteURL.isFileURL ? database.sqliteURL.path : database.sqliteURL.absoluteString
-            print("\(database.id)\t\(database.displayName)\treadOnly=\(database.readOnly)\t\(path)")
+            for database in databases {
+                let path = database.sqliteURL.isFileURL ? database.sqliteURL.path : database.sqliteURL.absoluteString
+                print("\(database.id)\t\(database.displayName)\treadOnly=\(database.readOnly)\t\(path)")
+            }
         }
     }
 }
@@ -203,54 +302,56 @@ struct Schema: AsyncParsableCommand {
     var port: UInt16?
 
     mutating func run() async throws {
-        let target = try resolveTarget(
-            service: service,
-            serviceType: serviceType,
-            domain: domain,
-            host: host,
-            port: port
-        )
+        try await runWithMappedErrors {
+            let target = try resolveTarget(
+                service: service,
+                serviceType: serviceType,
+                domain: domain,
+                host: host,
+                port: port
+            )
 
-        let client = SwiftDataCtlClient(target: target, token: token)
-        let schema = try await client.schema(databaseID: db)
+            let client = SwiftDataCtlClient(target: target, token: token)
+            let schema = try await client.schema(databaseID: db)
 
-        if json {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let data = try encoder.encode(schema)
-            print(String(decoding: data, as: UTF8.self))
-            return
-        }
-
-        print("database \(schema.databaseID)")
-        print("tables \(schema.tables.count)")
-
-        for table in schema.tables {
-            print("table \(table.name)")
-
-            for column in table.columns {
-                var attributes: [String] = ["type=\(column.declaredType)"]
-                if column.isNotNull {
-                    attributes.append("notNull=true")
-                }
-                if let defaultValue = column.defaultValue {
-                    attributes.append("default=\(defaultValue)")
-                }
-                if column.primaryKeyPosition > 0 {
-                    attributes.append("pk=\(column.primaryKeyPosition)")
-                }
-
-                print("  column \(column.name) \(attributes.joined(separator: " "))")
+            if json {
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                let data = try encoder.encode(schema)
+                print(String(decoding: data, as: UTF8.self))
+                return
             }
 
-            for index in table.indexes {
-                let columns = index.columns.joined(separator: ",")
-                print("  index \(index.name) columns=[\(columns)] unique=\(index.isUnique) origin=\(index.origin) partial=\(index.isPartial)")
-            }
+            print("database \(schema.databaseID)")
+            print("tables \(schema.tables.count)")
 
-            for foreignKey in table.foreignKeys {
-                let toColumn = foreignKey.toColumn ?? ""
-                print("  fk id=\(foreignKey.id) seq=\(foreignKey.sequence) from=\(foreignKey.fromColumn) to=\(foreignKey.toTable).\(toColumn) onUpdate=\(foreignKey.onUpdate) onDelete=\(foreignKey.onDelete) match=\(foreignKey.match)")
+            for table in schema.tables {
+                print("table \(table.name)")
+
+                for column in table.columns {
+                    var attributes: [String] = ["type=\(column.declaredType)"]
+                    if column.isNotNull {
+                        attributes.append("notNull=true")
+                    }
+                    if let defaultValue = column.defaultValue {
+                        attributes.append("default=\(defaultValue)")
+                    }
+                    if column.primaryKeyPosition > 0 {
+                        attributes.append("pk=\(column.primaryKeyPosition)")
+                    }
+
+                    print("  column \(column.name) \(attributes.joined(separator: " "))")
+                }
+
+                for index in table.indexes {
+                    let columns = index.columns.joined(separator: ",")
+                    print("  index \(index.name) columns=[\(columns)] unique=\(index.isUnique) origin=\(index.origin) partial=\(index.isPartial)")
+                }
+
+                for foreignKey in table.foreignKeys {
+                    let toColumn = foreignKey.toColumn ?? ""
+                    print("  fk id=\(foreignKey.id) seq=\(foreignKey.sequence) from=\(foreignKey.fromColumn) to=\(foreignKey.toTable).\(toColumn) onUpdate=\(foreignKey.onUpdate) onDelete=\(foreignKey.onDelete) match=\(foreignKey.match)")
+                }
             }
         }
     }
@@ -292,37 +393,39 @@ struct Query: AsyncParsableCommand {
     var port: UInt16?
 
     mutating func run() async throws {
-        let target = try resolveTarget(
-            service: service,
-            serviceType: serviceType,
-            domain: domain,
-            host: host,
-            port: port
-        )
+        try await runWithMappedErrors {
+            let target = try resolveTarget(
+                service: service,
+                serviceType: serviceType,
+                domain: domain,
+                host: host,
+                port: port
+            )
 
-        let client = SwiftDataCtlClient(target: target, token: token)
-        let result = try await client.query(
-            databaseID: db,
-            sql: sql,
-            maxRows: maxRows
-        )
+            let client = SwiftDataCtlClient(target: target, token: token)
+            let result = try await client.query(
+                databaseID: db,
+                sql: sql,
+                maxRows: maxRows
+            )
 
-        if json {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let data = try encoder.encode(result)
-            print(String(decoding: data, as: UTF8.self))
-            return
+            if json {
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                let data = try encoder.encode(result)
+                print(String(decoding: data, as: UTF8.self))
+                return
+            }
+
+            if !result.columns.isEmpty {
+                print(result.columns.joined(separator: "\t"))
+            }
+
+            for row in result.rows {
+                print(row.map(renderSQLValue).joined(separator: "\t"))
+            }
+
+            print("rows=\(result.rows.count) elapsedMs=\(result.elapsedMillis) truncated=\(result.truncated)")
         }
-
-        if !result.columns.isEmpty {
-            print(result.columns.joined(separator: "\t"))
-        }
-
-        for row in result.rows {
-            print(row.map(renderSQLValue).joined(separator: "\t"))
-        }
-
-        print("rows=\(result.rows.count) elapsedMs=\(result.elapsedMillis) truncated=\(result.truncated)")
     }
 }

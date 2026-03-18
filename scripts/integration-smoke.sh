@@ -19,6 +19,30 @@ require_command() {
   fi
 }
 
+expect_failure() {
+  local expected_exit="$1"
+  local expected_pattern="$2"
+  shift 2
+
+  set +e
+  local output
+  output="$("$@" 2>&1)"
+  local status=$?
+  set -e
+
+  echo "$output"
+
+  if [[ "$status" -ne "$expected_exit" ]]; then
+    echo "error: expected exit code $expected_exit, got $status" >&2
+    exit 1
+  fi
+
+  if ! echo "$output" | grep -qiE "$expected_pattern"; then
+    echo "error: expected output to match pattern '$expected_pattern'" >&2
+    exit 1
+  fi
+}
+
 require_command swift
 require_command xcodebuild
 require_command xcrun
@@ -190,5 +214,21 @@ if value.get("type") != "integer" or value.get("integer") != 3:
     print(f"error: expected integer count 3, got {value}", file=sys.stderr)
     sys.exit(1)
 PY
+
+echo "==> Negative test: wrong token should fail with auth exit code"
+expect_failure 71 "authentication failed" \
+  bash -lc "cd '$ROOT_DIR' && .build/debug/swiftdatactl ping --service '$SERVICE' --token wrong-token"
+
+echo "==> Negative test: write query should be rejected"
+expect_failure 75 "sql not allowed" \
+  bash -lc "cd '$ROOT_DIR' && .build/debug/swiftdatactl query --service '$SERVICE' --token '$TOKEN' --db main --sql \"DELETE FROM ZFIXTUREUSER\""
+
+echo "==> Negative test: multi-statement query should be rejected"
+expect_failure 75 "sql not allowed" \
+  bash -lc "cd '$ROOT_DIR' && .build/debug/swiftdatactl query --service '$SERVICE' --token '$TOKEN' --db main --sql \"SELECT 1; SELECT 2\""
+
+echo "==> Negative test: unknown database should fail"
+expect_failure 73 "database not found" \
+  bash -lc "cd '$ROOT_DIR' && .build/debug/swiftdatactl schema --service '$SERVICE' --token '$TOKEN' --db unknown"
 
 echo "✅ Integration smoke test passed"
