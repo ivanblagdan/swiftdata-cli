@@ -66,27 +66,11 @@ public actor SwiftDataCtlClient {
         let decoder = JSONDecoder()
         let encoder = JSONEncoder()
 
-        let helloResponse = try await sendRequest(
-            payload: .hello(
-                HelloRequest(
-                    protocolVersion: .current,
-                    token: token,
-                    clientName: clientName
-                )
-            ),
+        try await authenticate(
             transport: transport,
             encoder: encoder,
             decoder: decoder
         )
-
-        switch helloResponse.payload {
-        case .hello:
-            break
-        case .error(let error):
-            throw SwiftDataCtlClientError.remote(error)
-        default:
-            throw SwiftDataCtlClientError.unexpectedResponse
-        }
 
         let pingResponse = try await sendRequest(
             payload: .ping(PingRequest()),
@@ -98,6 +82,123 @@ public actor SwiftDataCtlClient {
         switch pingResponse.payload {
         case .ping(let payload):
             return payload
+        case .error(let error):
+            throw SwiftDataCtlClientError.remote(error)
+        default:
+            throw SwiftDataCtlClientError.unexpectedResponse
+        }
+    }
+
+    public func listDatabases() async throws -> [DatabaseSummary] {
+        let connection = try await openConnection()
+        defer { connection.cancel() }
+
+        let transport = ConnectionFrameTransport(
+            connection: connection,
+            maxFrameBytes: SwiftDataCtlWire.maxFrameBytes
+        )
+
+        let decoder = JSONDecoder()
+        let encoder = JSONEncoder()
+
+        try await authenticate(
+            transport: transport,
+            encoder: encoder,
+            decoder: decoder
+        )
+
+        let response = try await sendRequest(
+            payload: .listDatabases(ListDatabasesRequest()),
+            transport: transport,
+            encoder: encoder,
+            decoder: decoder
+        )
+
+        switch response.payload {
+        case .listDatabases(let payload):
+            return payload.databases
+        case .error(let error):
+            throw SwiftDataCtlClientError.remote(error)
+        default:
+            throw SwiftDataCtlClientError.unexpectedResponse
+        }
+    }
+
+    public func schema(databaseID: String) async throws -> DatabaseSchema {
+        let connection = try await openConnection()
+        defer { connection.cancel() }
+
+        let transport = ConnectionFrameTransport(
+            connection: connection,
+            maxFrameBytes: SwiftDataCtlWire.maxFrameBytes
+        )
+
+        let decoder = JSONDecoder()
+        let encoder = JSONEncoder()
+
+        try await authenticate(
+            transport: transport,
+            encoder: encoder,
+            decoder: decoder
+        )
+
+        let response = try await sendRequest(
+            payload: .schema(SchemaRequest(databaseID: databaseID)),
+            transport: transport,
+            encoder: encoder,
+            decoder: decoder
+        )
+
+        switch response.payload {
+        case .schema(let payload):
+            return payload.schema
+        case .error(let error):
+            throw SwiftDataCtlClientError.remote(error)
+        default:
+            throw SwiftDataCtlClientError.unexpectedResponse
+        }
+    }
+
+    public func query(
+        databaseID: String,
+        sql: String,
+        params: [SQLValue] = [],
+        maxRows: Int? = nil
+    ) async throws -> QueryResult {
+        let connection = try await openConnection()
+        defer { connection.cancel() }
+
+        let transport = ConnectionFrameTransport(
+            connection: connection,
+            maxFrameBytes: SwiftDataCtlWire.maxFrameBytes
+        )
+
+        let decoder = JSONDecoder()
+        let encoder = JSONEncoder()
+
+        try await authenticate(
+            transport: transport,
+            encoder: encoder,
+            decoder: decoder
+        )
+
+        let response = try await sendRequest(
+            payload: .query(
+                QueryRequest(
+                    databaseID: databaseID,
+                    sql: sql,
+                    params: params,
+                    maxRows: maxRows
+                )
+            ),
+            transport: transport,
+            encoder: encoder,
+            decoder: decoder
+        )
+
+        switch response.payload {
+        case .query(let payload):
+            return payload.result
         case .error(let error):
             throw SwiftDataCtlClientError.remote(error)
         default:
@@ -133,6 +234,34 @@ public actor SwiftDataCtlClient {
             }
 
             connection.start(queue: queue)
+        }
+    }
+
+    private func authenticate(
+        transport: ConnectionFrameTransport,
+        encoder: JSONEncoder,
+        decoder: JSONDecoder
+    ) async throws {
+        let response = try await sendRequest(
+            payload: .hello(
+                HelloRequest(
+                    protocolVersion: .current,
+                    token: token,
+                    clientName: clientName
+                )
+            ),
+            transport: transport,
+            encoder: encoder,
+            decoder: decoder
+        )
+
+        switch response.payload {
+        case .hello:
+            return
+        case .error(let error):
+            throw SwiftDataCtlClientError.remote(error)
+        default:
+            throw SwiftDataCtlClientError.unexpectedResponse
         }
     }
 

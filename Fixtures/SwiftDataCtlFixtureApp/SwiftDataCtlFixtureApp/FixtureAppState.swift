@@ -35,6 +35,15 @@ final class FixtureAppState: ObservableObject {
 
         Task {
             do {
+                try await host.register(
+                    SwiftDataCtlStore(
+                        id: "main",
+                        displayName: "Fixture Main",
+                        container: store.container,
+                        sqliteURL: store.sqliteURL,
+                        readOnly: true
+                    )
+                )
                 try await host.start()
                 let port = await host.listeningPort ?? 0
                 hostStatus = "running on \(port)"

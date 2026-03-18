@@ -124,4 +124,71 @@ fi
 echo "==> Pinging fixture host"
 (cd "$ROOT_DIR" && .build/debug/swiftdatactl ping --service "$SERVICE" --token "$TOKEN")
 
+echo "==> Listing registered databases"
+DATABASES_OUTPUT="$(cd "$ROOT_DIR" && .build/debug/swiftdatactl databases --service "$SERVICE" --token "$TOKEN")"
+echo "$DATABASES_OUTPUT"
+
+if ! echo "$DATABASES_OUTPUT" | grep -q '^main[[:space:]]'; then
+  echo "error: expected registered database 'main' in databases output" >&2
+  exit 1
+fi
+
+echo "==> Fetching schema"
+SCHEMA_JSON="$(cd "$ROOT_DIR" && .build/debug/swiftdatactl schema --service "$SERVICE" --token "$TOKEN" --db main --json)"
+echo "$SCHEMA_JSON"
+
+SCHEMA_JSON="$SCHEMA_JSON" python3 - <<'PY'
+import json
+import os
+import sys
+
+raw = os.environ.get("SCHEMA_JSON", "")
+try:
+    payload = json.loads(raw)
+except json.JSONDecodeError as exc:
+    print(f"error: invalid schema json: {exc}", file=sys.stderr)
+    sys.exit(1)
+
+tables = payload.get("tables")
+if not isinstance(tables, list) or len(tables) == 0:
+    print("error: schema result has no tables", file=sys.stderr)
+    sys.exit(1)
+PY
+
+echo "==> Running read-only query"
+QUERY_JSON="$(cd "$ROOT_DIR" && .build/debug/swiftdatactl query --service "$SERVICE" --token "$TOKEN" --db main --sql "SELECT COUNT(*) AS c FROM ZFIXTUREUSER" --json)"
+echo "$QUERY_JSON"
+
+QUERY_JSON="$QUERY_JSON" python3 - <<'PY'
+import json
+import os
+import sys
+
+raw = os.environ.get("QUERY_JSON", "")
+try:
+    payload = json.loads(raw)
+except json.JSONDecodeError as exc:
+    print(f"error: invalid query json: {exc}", file=sys.stderr)
+    sys.exit(1)
+
+rows = payload.get("rows")
+if not isinstance(rows, list) or len(rows) != 1:
+    print("error: expected exactly one row in query result", file=sys.stderr)
+    sys.exit(1)
+
+first_row = rows[0]
+if not isinstance(first_row, list) or len(first_row) != 1:
+    print("error: expected one column in query result", file=sys.stderr)
+    sys.exit(1)
+
+value = first_row[0]
+if not isinstance(value, dict):
+    print("error: expected structured sql value", file=sys.stderr)
+    sys.exit(1)
+
+if value.get("type") != "integer" or value.get("integer") != 3:
+    print(f"error: expected integer count 3, got {value}", file=sys.stderr)
+    sys.exit(1)
+PY
+
 echo "✅ Integration smoke test passed"

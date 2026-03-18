@@ -22,7 +22,10 @@ let package = Package(
         ),
         .target(
             name: "SwiftDataCtlHost",
-            dependencies: ["SwiftDataCtlProtocol"]
+            dependencies: ["SwiftDataCtlProtocol"],
+            linkerSettings: [
+                .linkedLibrary("sqlite3")
+            ]
         ),
         .target(
             name: "SwiftDataCtlClient",
