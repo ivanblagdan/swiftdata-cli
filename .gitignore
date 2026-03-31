@@ -5,6 +5,7 @@ DerivedData/
 .derived-data/
 dist/
 .tmpinstall/
+.vscode/
 
 # Xcode user-specific
 **/xcuserdata/
