@@ -36,12 +36,12 @@ final class FixtureAppState: ObservableObject {
         Task {
             do {
                 try await host.register(
-                    SwiftDataCtlStore(
-                        id: "main",
-                        displayName: "Fixture Main",
-                        container: store.container,
-                        sqliteURL: store.sqliteURL,
-                        readOnly: true
+                    container: store.container,
+                    id: "main",
+                    displayName: "Fixture Main",
+                    readOnly: true,
+                    autoLocate: SwiftDataCtlAutoLocateOptions(
+                        filenameHints: ["Fixture.sqlite"]
                     )
                 )
                 try await host.start()

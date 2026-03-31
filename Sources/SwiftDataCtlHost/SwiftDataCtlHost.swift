@@ -77,6 +77,10 @@ public enum SwiftDataCtlHostError: Error {
     case invalidMaxSQLBytes(Int)
     case invalidStoreID(String)
     case duplicateStoreID(String)
+    case autoLocateNoCandidates(searchDirectories: [URL], filenameHints: [String])
+    case autoLocateNoSwiftDataStore(scannedCandidates: [URL], requiredTableNames: [String])
+    case autoLocateAmbiguous(candidates: [URL])
+    case autoLocateSQLiteInspectionFailed(url: URL, message: String)
     case sqliteURLMustBeFileURL(URL)
     case sqliteFileMissing(URL)
     case sqlitePathIsDirectory(URL)
@@ -115,6 +119,26 @@ public actor SwiftDataCtlHost {
 
         try validateSQLiteURL(store.sqliteURL)
         storesByID[store.id] = store
+    }
+
+    public func register(
+        container: ModelContainer,
+        id: String,
+        displayName: String,
+        readOnly: Bool = true,
+        autoLocate: SwiftDataCtlAutoLocateOptions = .init()
+    ) throws {
+        let sqliteURL = try SwiftDataSQLiteAutoLocator.locateSQLiteURL(options: autoLocate)
+
+        try register(
+            SwiftDataCtlStore(
+                id: id,
+                displayName: displayName,
+                container: container,
+                sqliteURL: sqliteURL,
+                readOnly: readOnly
+            )
+        )
     }
 
     public func unregister(id: String) {
